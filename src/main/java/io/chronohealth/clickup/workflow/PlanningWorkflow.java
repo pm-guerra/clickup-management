@@ -31,7 +31,7 @@ import tools.jackson.databind.JsonNode;
  *   <li>in lobby, only Product and Planning team members may be assigned: anyone else assigned by someone who isn't
  *       an admin is unassigned again, with a comment;</li>
  *   <li>moved to to do: its stream subtasks still in pending or in lobby go to to do too, and the planner who moved it
- *       is recorded in the Planner field (Octo bot asks them its questions);</li>
+ *       is recorded in the Planner field (Octo bot asks them its questions), whatever status it came from;</li>
  *   <li>moved from waiting info back to to do (Octo bot's questions are answered): its stream subtasks in waiting info
  *       go back to to do too.</li>
  * </ul>
@@ -99,9 +99,7 @@ public class PlanningWorkflow implements EventHandler {
                 unassignEveryone(client, task);
             } else if (planning.isToDo(to)) {
                 startSubtasks(client, event.workspaceId(), task, from);
-                if (!isWaitingInfo(from)) {
-                    recordPlanner(client, task, move.get().user());
-                }
+                recordPlanner(client, task, move.get().user());
             }
         } else if (planning.isLobby(current)) {
             removeOutsideAssignees(client, task, lastAssigneeChangeBy(event));

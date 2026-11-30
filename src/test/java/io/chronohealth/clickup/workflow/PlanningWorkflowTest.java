@@ -131,7 +131,7 @@ class PlanningWorkflowTest {
     }
 
     @Test
-    void backToToDoFromWaitingInfoItsWaitingSubtasksFollowAndThePlannerIsKept() {
+    void backToToDoFromWaitingInfoItsWaitingSubtasksFollowAndThePlannerIsRecorded() {
         stub(withPlanner(task("f", FEATURE, "to do", List.of(PEDRO), sub("web", null, "waiting info"),
                 sub("mobile", null, "waiting info"), sub("defect", DEFECT, "waiting info")), "[{\"id\":" + PEDRO + "}]"));
 
@@ -140,7 +140,7 @@ class PlanningWorkflowTest {
         verify(client).updateTask("web", TaskUpdate.status("to do"));
         verify(client).updateTask("mobile", TaskUpdate.status("to do"));
         verify(client, never()).updateTask(eq("defect"), any());
-        verify(client, never()).setCustomField(anyString(), anyString(), any());
+        verify(client).setCustomField("f", "f-planner", Map.of("add", List.of(SEBASTIAN), "rem", List.of(PEDRO)));
     }
 
     @Test
