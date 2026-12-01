@@ -32,7 +32,8 @@ import org.springframework.test.context.TestPropertySource;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@TestPropertySource(properties = {"app.audit.notify-channel-id=chan-1", "app.audit.notify-user-id=42"})
+@TestPropertySource(properties = {"app.audit.notify-channel-id=chan-1", "app.audit.notify-user-id=42",
+        "app.audit.list-ids=list"})
 class AuditJobIntegrationTest {
 
     private static final long BUG = 1001L;
@@ -157,6 +158,39 @@ class AuditJobIntegrationTest {
         // Reported once, then closed.
         assertThat(repository.findOpen()).isEmpty();
         assertThat(job.run().newIssues()).isZero();
+    }
+
+    @Test
+    void aChangeClickUpSendsTwiceIsReportedOnce() throws InterruptedException {
+        changed();
+        job.run(); // first run only sets the starting point for change checks
+
+        Task bug = new Task("bug", "Login bug", null, BUG, new TaskStatus("in progress", null, null), null,
+                new IdRef("list"), List.of(), List.of(), List.of(), List.of());
+        when(client.getTask("bug")).thenReturn(bug);
+        storeEvent("taskPriorityUpdated", "bug", "priority", 112510284L, "{\"priority\":\"high\"}",
+                "{\"priority\":\"low\"}");
+        storeEvent("taskUpdated", "bug", "priority", 112510284L, "{\"priority\":\"high\"}",
+                "{\"priority\":\"low\"}");
+        Thread.sleep(5);
+
+        assertThat(job.run().newIssues()).isEqualTo(1);
+    }
+
+    @Test
+    void changesOnOtherListsAreNotReported() throws InterruptedException {
+        changed();
+        job.run(); // first run only sets the starting point for change checks
+
+        Task elsewhere = new Task("other", "Design review", null, BUG, new TaskStatus("in progress", null, null), null,
+                new IdRef("another-list"), List.of(), List.of(), List.of(), List.of());
+        when(client.getTask("other")).thenReturn(elsewhere);
+        storeEvent("taskStatusUpdated", "other", "status", 112510284L, // Luís (backend dev) moving a Bug
+                "{\"status\":\"to do\"}", "{\"status\":\"in progress\"}");
+        Thread.sleep(5);
+
+        assertThat(job.run().newIssues()).isZero();
+        verify(client, never()).sendChatMessage(anyString(), anyString(), anyString());
     }
 
     private void storeEvent(String type, String taskId, String field, long userId, String before, String after) {

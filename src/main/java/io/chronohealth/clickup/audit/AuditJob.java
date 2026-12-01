@@ -16,9 +16,11 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -148,8 +150,13 @@ public class AuditJob {
         }
         List<String> types = active.stream().flatMap(r -> r.eventTypes().stream()).distinct().toList();
         int found = 0;
+        // ClickUp sends some changes twice (e.g. a priority change as taskPriorityUpdated and taskUpdated).
+        Set<String> reported = new HashSet<>();
         for (StoredEvent stored : events.findReceivedBetween(types, since.get(), runStart)) {
             ClickUpEvent event = jsonMapper.readValue(stored.payload(), ClickUpEvent.class);
+            if (!onManagedList(event, context)) {
+                continue;
+            }
             for (AuditEventRule rule : active) {
                 if (!rule.eventTypes().contains(event.type())) {
                     continue;
@@ -157,6 +164,9 @@ public class AuditJob {
                 try {
                     List<String> findings = rule.check(event, context);
                     for (int i = 0; i < findings.size(); i++) {
+                        if (!reported.add(rule.id() + "|" + event.taskId() + "|" + findings.get(i))) {
+                            continue;
+                        }
                         repository.recordEventFinding(rule.id(), stored.id(), i, event.taskId(), findings.get(i));
                         found++;
                     }
@@ -173,6 +183,25 @@ public class AuditJob {
         }
         repository.saveEventsCheckedUntil(runStart);
         return found;
+    }
+
+    /**
+     * Events are stored for the whole Workspace (mentions work anywhere), but only changes on the managed lists are
+     * policed. The task's current list counts.
+     */
+    private boolean onManagedList(ClickUpEvent event, AuditContext context) {
+        List<String> listIds = properties.listIdsOrEmpty();
+        if (listIds.isEmpty() || event.taskId() == null) {
+            return true;
+        }
+        try {
+            Task task = context.task(event.taskId());
+            return task.list() != null && listIds.contains(task.list().id());
+        } catch (ClickUpApiException e) {
+            // E.g. the task was deleted since: nothing to check.
+            log.warn("Audit skipped event for task {}: {}", event.taskId(), e.getMessage());
+            return false;
+        }
     }
 
     public record RunResult(boolean skipped, int tasksChecked, int newIssues) {
