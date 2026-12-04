@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class MentionRepository {
 
     private static final String COLUMNS = "id, source, item_id, task_id, channel_id, parent_message_id, author_user_id, "
-            + "mentioned_at, recorded_at, forwarded_at";
+            + "mentioned_at, recorded_at, forwarded_at, repo, pr_number";
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -43,6 +43,32 @@ public class MentionRepository {
                     .param("taskId", mention.taskId())
                     .param("channelId", mention.channelId())
                     .param("parentId", mention.parentMessageId())
+                    .param("author", mention.authorUserId())
+                    .param("mentionedAt", utc(mention.mentionedAt()))
+                    .param("now", now())
+                    .update();
+            return true;
+        } catch (DuplicateKeyException _) {
+            return false;
+        }
+    }
+
+    /**
+     * A mention on a GitHub pull request.
+     *
+     * @return true if it's new; recording the same comment or review again is a no-op
+     */
+    public boolean recordGitHub(NewGitHubMention mention) {
+        try {
+            jdbc.sql("""
+                            insert into octo_mention (source, item_id, repo, pr_number, author_user_id, mentioned_at,
+                                                      recorded_at)
+                            values (:source, :itemId, :repo, :prNumber, :author, :mentionedAt, :now)
+                            """)
+                    .param("source", mention.source())
+                    .param("itemId", mention.itemId())
+                    .param("repo", mention.repo())
+                    .param("prNumber", mention.prNumber())
                     .param("author", mention.authorUserId())
                     .param("mentionedAt", utc(mention.mentionedAt()))
                     .param("now", now())
@@ -148,15 +174,29 @@ public class MentionRepository {
                 rs.getObject("author_user_id", Long.class),
                 rs.getObject("mentioned_at", OffsetDateTime.class),
                 rs.getObject("recorded_at", OffsetDateTime.class),
-                rs.getObject("forwarded_at", OffsetDateTime.class));
+                rs.getObject("forwarded_at", OffsetDateTime.class),
+                rs.getString("repo"),
+                rs.getObject("pr_number", Integer.class));
     }
 
     public record NewMention(String source, String itemId, String taskId, String channelId, String parentMessageId,
                              Long authorUserId, Instant mentionedAt) {
     }
 
+    /**
+     * @param authorUserId the commenter's GitHub user id
+     */
+    public record NewGitHubMention(String source, String itemId, String repo, int prNumber, Long authorUserId,
+                                   Instant mentionedAt) {
+    }
+
+    /**
+     * @param repo     GitHub mentions only: the repository (owner/name)
+     * @param prNumber GitHub mentions only: the pull request
+     */
     public record StoredMention(long id, String source, String itemId, String taskId, String channelId,
                                 String parentMessageId, Long authorUserId, OffsetDateTime mentionedAt,
-                                OffsetDateTime recordedAt, OffsetDateTime forwardedAt) {
+                                OffsetDateTime recordedAt, OffsetDateTime forwardedAt, String repo,
+                                Integer prNumber) {
     }
 }

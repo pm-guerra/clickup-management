@@ -25,7 +25,7 @@ class MentionsTest {
     @Test
     void sendsSnakeCaseJsonWithoutFieldsThatDontApply() {
         JsonMapper mapper = JsonMapper.builder().propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE).build();
-        AgentMention chat = new AgentMention("chat", "6-1", "Status report", "m1", null, null, null,
+        AgentMention chat = AgentMention.clickUp("chat", "6-1", "Status report", "m1", null, null, null,
                 new Author(5L, "Pedro"), "@Octo bot ping", 0, "https://app.clickup.com/1/chat/r/6-1");
 
         assertThat(mapper.writeValueAsString(chat)).isEqualTo("{\"source\":\"chat\",\"channel_id\":\"6-1\","

@@ -81,6 +81,12 @@ app:
       max-attempts: 5
       max-age: 1d
       timeout: 30s
+  # GitHub: the Chrono-Health organization webhook (issue comments, pull request reviews and review comments) posts to
+  # /github/webhook. A pull request comment mentioning the bot's login wakes the agent like a ClickUp mention, with the
+  # pull request and comment links; the agent reads the comment itself. Off while the secret is empty.
+  github:
+    webhook-secret: ${GITHUB_WEBHOOK_SECRET:}
+    bot-login: octo-health-bot
   # Hourly audit of tasks changed since the previous run (see AuditJob). Sends a ClickUp DM only for new issues.
   # Features and Changes are written up by the Product team in pending, planned by the Planning team in in lobby
   # (who add the stream tags; their subtasks wait in in lobby), then a planner moves them to to do and the subtasks
