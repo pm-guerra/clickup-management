@@ -11,8 +11,10 @@ import io.chronohealth.clickup.audit.AuditProperties;
 import io.chronohealth.clickup.client.ClickUpClient;
 import io.chronohealth.clickup.client.ClickUpClientFactory;
 import io.chronohealth.clickup.client.dto.IdRef;
+import io.chronohealth.clickup.client.dto.Tag;
 import io.chronohealth.clickup.client.dto.Task;
 import io.chronohealth.clickup.client.dto.TaskStatus;
+import java.time.Clock;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,10 +76,44 @@ class EventDispatcherTest {
         verify(client, never()).getTask("tech-task");
     }
 
+    @Test
+    void tasksTaggedTechAndEverythingInsideThemAreLeftAlone() {
+        when(client.getTask("tagged")).thenReturn(task("tagged", null, "tech"));
+        when(client.getTask("inside")).thenReturn(task("inside", "tagged", "backend"));
+        EventDispatcher dispatcher = dispatcher(List.of(PRODUCT), List.of("tech"));
+
+        dispatcher.dispatch(event("tagged"));
+        dispatcher.dispatch(event("inside"));
+
+        verify(guard, never()).blocks(any());
+        verify(workflow, never()).handle(any());
+        verify(mentions, times(2)).handle(any());
+    }
+
+    @Test
+    void otherTagsDontMatter() {
+        when(client.getTask("tagged")).thenReturn(task("tagged", null, "backend"));
+
+        dispatcher(List.of(PRODUCT), List.of("tech")).dispatch(event("tagged"));
+
+        verify(workflow).handle(any());
+    }
+
     private EventDispatcher dispatcher(List<String> listIds) {
+        return dispatcher(listIds, List.of());
+    }
+
+    private EventDispatcher dispatcher(List<String> listIds, List<String> excludedTags) {
         AuditProperties properties = mock(AuditProperties.class);
         when(properties.listIdsOrEmpty()).thenReturn(listIds);
-        return new EventDispatcher(List.of(workflow, mentions), List.of(guard), new ListScope(factory, properties));
+        ExcludedTags excluded = new ExcludedTags(new ExcludedTags.Properties(excludedTags));
+        return new EventDispatcher(List.of(workflow, mentions), List.of(guard),
+                new ListScope(factory, properties, excluded, Clock.systemUTC()));
+    }
+
+    private static Task task(String id, String parent, String tag) {
+        return new Task(id, id, parent, null, new TaskStatus("to do", null, null), null, new IdRef(PRODUCT),
+                List.of(), List.of(new Tag(tag)), List.of(), List.of());
     }
 
     private void task(String id, String listId) {

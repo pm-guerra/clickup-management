@@ -178,6 +178,22 @@ class AuditJobIntegrationTest {
     }
 
     @Test
+    void changesOnTasksTaggedTechAreNotReported() throws InterruptedException {
+        changed();
+        job.run(); // first run only sets the starting point for change checks
+
+        Task tech = new Task("tech", "Tooling", null, BUG, new TaskStatus("in progress", null, null), null,
+                new IdRef("list"), List.of(), List.of(new io.chronohealth.clickup.client.dto.Tag("tech")), List.of(),
+                List.of());
+        when(client.getTask("tech")).thenReturn(tech);
+        storeEvent("taskStatusUpdated", "tech", "status", 112510284L, // Luís (backend dev) moving a Bug
+                "{\"status\":\"to do\"}", "{\"status\":\"in progress\"}");
+        Thread.sleep(5);
+
+        assertThat(job.run().newIssues()).isZero();
+    }
+
+    @Test
     void changesOnOtherListsAreNotReported() throws InterruptedException {
         changed();
         job.run(); // first run only sets the starting point for change checks

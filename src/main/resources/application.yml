@@ -87,6 +87,10 @@ app:
   github:
     webhook-secret: ${GITHUB_WEBHOOK_SECRET:}
     bot-login: octo-health-bot
+  # Tasks with any of these tags, and everything inside them, are out of the app's scope: no rule, undo, workflow, audit
+  # or reconcile touches them (mentions of Octo bot still work).
+  scope:
+    excluded-tags: [tech]
   # Hourly audit of tasks changed since the previous run (see AuditJob). Sends a ClickUp DM only for new issues.
   # Features and Changes are written up by the Product team in pending, planned by the Planning team in in lobby
   # (who add the stream tags; their subtasks wait in in lobby), then a planner moves them to to do and the subtasks

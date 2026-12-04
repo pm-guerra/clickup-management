@@ -10,6 +10,7 @@ import io.chronohealth.clickup.config.ClickUpProperties;
 import io.chronohealth.clickup.event.EventRepository;
 import io.chronohealth.clickup.event.StoredEvent;
 import io.chronohealth.clickup.webhook.ClickUpEvent;
+import io.chronohealth.clickup.webhook.ExcludedTags;
 import io.chronohealth.clickup.workflow.TaskTypeResolver;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -50,13 +51,14 @@ public class AuditJob {
     private final JsonMapper jsonMapper;
     private final AuditProperties properties;
     private final ClickUpProperties clickUpProperties;
+    private final ExcludedTags excludedTags;
     private final Clock clock;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public AuditJob(ClickUpClientFactory clientFactory, TaskTypeResolver taskTypes, AuditRepository repository,
                     AuditNotifier notifier, List<AuditRule> rules, List<AuditEventRule> eventRules,
                     EventRepository events, JsonMapper jsonMapper, AuditProperties properties,
-                    ClickUpProperties clickUpProperties, Clock clock) {
+                    ClickUpProperties clickUpProperties, ExcludedTags excludedTags, Clock clock) {
         this.clientFactory = clientFactory;
         this.taskTypes = taskTypes;
         this.repository = repository;
@@ -67,6 +69,7 @@ public class AuditJob {
         this.jsonMapper = jsonMapper;
         this.properties = properties;
         this.clickUpProperties = clickUpProperties;
+        this.excludedTags = excludedTags;
         this.clock = clock;
     }
 
@@ -103,6 +106,9 @@ public class AuditJob {
             TaskPage result = client.getTasksUpdatedSince(workspaceId, from.toInstant(), properties.listIdsOrEmpty(), page);
             result.tasksOrEmpty().forEach(context::remember);
             for (Task task : result.tasksOrEmpty()) {
+                if (isExcluded(task, context)) {
+                    continue;
+                }
                 taskNames.put(task.id(), task.name() == null ? task.id() : task.name());
                 for (AuditRule rule : active) {
                     try {
@@ -187,19 +193,29 @@ public class AuditJob {
 
     /**
      * Events are stored for the whole Workspace (mentions work anywhere), but only changes on the managed lists are
-     * policed. The task's current list counts.
+     * policed, and never on tasks tagged out of scope (tech). The task's current list and tags count.
      */
     private boolean onManagedList(ClickUpEvent event, AuditContext context) {
         List<String> listIds = properties.listIdsOrEmpty();
-        if (listIds.isEmpty() || event.taskId() == null) {
+        if ((listIds.isEmpty() && excludedTags.isEmpty()) || event.taskId() == null) {
             return true;
         }
         try {
             Task task = context.task(event.taskId());
-            return task.list() != null && listIds.contains(task.list().id());
+            return (listIds.isEmpty() || task.list() != null && listIds.contains(task.list().id()))
+                    && !isExcluded(task, context);
         } catch (ClickUpApiException e) {
             // E.g. the task was deleted since: nothing to check.
             log.warn("Audit skipped event for task {}: {}", event.taskId(), e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean isExcluded(Task task, AuditContext context) {
+        try {
+            return excludedTags.excludes(task, context::task);
+        } catch (ClickUpApiException e) {
+            // A task it's inside can't be read: check it anyway.
             return false;
         }
     }

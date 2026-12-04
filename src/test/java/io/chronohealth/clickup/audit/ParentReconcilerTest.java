@@ -41,7 +41,9 @@ class ParentReconcilerTest {
         AuditProperties properties = ParentStatusTestSupport.auditProperties();
         reconciler = new ParentReconciler(factory, new TaskTypeResolver(), new ListStatusResolver(Clock.systemUTC()),
                 new ParentStatuses(new TaskKinds(properties), ParentStatusTestSupport.clickUpProperties()),
-                ParentStatusTestSupport.clickUpProperties(), properties);
+                ParentStatusTestSupport.clickUpProperties(), properties,
+                new io.chronohealth.clickup.webhook.ExcludedTags(
+                        new io.chronohealth.clickup.webhook.ExcludedTags.Properties(List.of("tech"))));
         when(factory.forWorkspace("ws")).thenReturn(client);
         when(client.getCustomTaskTypes("ws")).thenReturn(List.of(new CustomTaskType(BUG, "Bug"),
                 new CustomTaskType(DEFECT, "Defect")));
@@ -79,6 +81,18 @@ class ParentReconcilerTest {
         verify(client).updateTask("wrapper", TaskUpdate.status("review"));
         verify(client).updateTask("defect", TaskUpdate.status("review"));
         verify(client).updateTask("bug", TaskUpdate.status("review"));
+    }
+
+    @Test
+    void tasksTaggedTechAndEverythingInsideThemAreLeftAlone() {
+        when(client.getTasksUpdatedSince(anyString(), any(), anyList(), anyInt())).thenReturn(new TaskPage(List.of(
+                new Task("bug", "name", null, BUG, new TaskStatus("in progress", null, null), null, new IdRef("list"),
+                        List.of(), List.of(new io.chronohealth.clickup.client.dto.Tag("Tech")), List.of(), List.of()),
+                task("wrapper", "bug", null, "in progress"),
+                task("s1", "wrapper", null, "review")), true));
+
+        assertThat(reconciler.reconcile(true).moves()).isEmpty();
+        verify(client, never()).updateTask(anyString(), any());
     }
 
     private static Task task(String id, String parent, Long type, String status) {

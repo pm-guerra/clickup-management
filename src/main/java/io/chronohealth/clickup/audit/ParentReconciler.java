@@ -7,6 +7,7 @@ import io.chronohealth.clickup.client.dto.Task;
 import io.chronohealth.clickup.client.dto.TaskStatus;
 import io.chronohealth.clickup.client.dto.TaskUpdate;
 import io.chronohealth.clickup.config.ClickUpProperties;
+import io.chronohealth.clickup.webhook.ExcludedTags;
 import io.chronohealth.clickup.workflow.ListStatusResolver;
 import io.chronohealth.clickup.workflow.ParentStatusPolicy;
 import io.chronohealth.clickup.workflow.ParentStatuses;
@@ -43,16 +44,19 @@ public class ParentReconciler {
     private final ParentStatuses parentStatuses;
     private final ClickUpProperties clickUpProperties;
     private final AuditProperties properties;
+    private final ExcludedTags excludedTags;
 
     public ParentReconciler(ClickUpClientFactory clientFactory, TaskTypeResolver taskTypes,
                             ListStatusResolver listStatuses, ParentStatuses parentStatuses,
-                            ClickUpProperties clickUpProperties, AuditProperties properties) {
+                            ClickUpProperties clickUpProperties, AuditProperties properties,
+                            ExcludedTags excludedTags) {
         this.clientFactory = clientFactory;
         this.taskTypes = taskTypes;
         this.listStatuses = listStatuses;
         this.parentStatuses = parentStatuses;
         this.clickUpProperties = clickUpProperties;
         this.properties = properties;
+        this.excludedTags = excludedTags;
     }
 
     /**
@@ -85,7 +89,8 @@ public class ParentReconciler {
         List<Move> moves = new ArrayList<>();
         for (String id : deepestFirst) {
             Task parent = withSubtasks(tasks.get(id), children.get(id).stream().map(tasks::get).toList());
-            if (!parentStatuses.manages(parent, context)) {
+            if (excludedTags.excludes(parent, tasks::get)
+                    || !parentStatuses.manages(parent, context)) {
                 continue;
             }
             checked++;
