@@ -66,6 +66,7 @@ app:
     channels:
       - 2kyqtcmb-5395
       - 6-901522637869-8
+      - 2kyqtcmb-10815  # Marketing with Octo bot (João)
     page-size: 50
     thread-lookback: 7d
     # Once a mention reached the agent: this reaction on the chat message, and this reply in a task comment's thread
