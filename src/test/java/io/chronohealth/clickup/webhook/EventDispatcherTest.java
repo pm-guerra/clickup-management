@@ -77,6 +77,19 @@ class EventDispatcherTest {
     }
 
     @Test
+    void aTaskMovedIntoTheManagedListIsPickedUp() {
+        EventDispatcher dispatcher = dispatcher(List.of(PRODUCT));
+        dispatcher.dispatch(event("tech-task"));
+        verify(workflow, never()).handle(any());
+
+        task("tech-task", PRODUCT);
+        dispatcher.dispatch(new ClickUpEvent("key2", "wh", "ws", "taskMoved", "tech-task", List.of()));
+        dispatcher.dispatch(event("tech-task"));
+
+        verify(workflow).handle(any());
+    }
+
+    @Test
     void tasksTaggedTechAndEverythingInsideThemAreLeftAlone() {
         when(client.getTask("tagged")).thenReturn(task("tagged", null, "tech"));
         when(client.getTask("inside")).thenReturn(task("inside", "tagged", "backend"));

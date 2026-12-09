@@ -18,14 +18,15 @@ import org.springframework.stereotype.Component;
  * leaves out (tagged tech, or inside such a task). Events for other tasks reach no rule or workflow. No lists means the
  * whole Workspace.
  * <p>
- * A task's list is read from ClickUp once and remembered (tasks rarely move lists), so the many events that concern
- * no rule don't each cost a call. Tags change more often: a task read for them is reused for a short while, and
- * forgotten as soon as its tags change.
+ * A task read from ClickUp (for its list and tags) is reused for a short while, so a burst of events on it costs one
+ * call; it's never remembered for long, since a task can move to another list or get its tags changed at any time.
+ * It's forgotten at once when its tags change or it moves.
  */
 @Component
 public class ListScope {
 
     static final String TAG_EVENT = "taskTagUpdated";
+    static final String MOVED_EVENT = "taskMoved";
 
     private static final int MAX_REMEMBERED = 5_000;
     private static final Duration TAGS_FRESH_FOR = Duration.ofSeconds(30);
@@ -34,7 +35,6 @@ public class ListScope {
     private final List<String> listIds;
     private final ExcludedTags excludedTags;
     private final Clock clock;
-    private final Map<String, String> listOfTask = remembered();
     private final Map<String, Read> recentTasks = remembered();
 
     public ListScope(ClickUpClientFactory clientFactory, AuditProperties properties, ExcludedTags excludedTags,
@@ -53,22 +53,15 @@ public class ListScope {
         if (!isRestricted() || event.taskId() == null) {
             return true;
         }
-        if (TAG_EVENT.equals(event.type())) {
+        if (TAG_EVENT.equals(event.type()) || MOVED_EVENT.equals(event.type())) {
             recentTasks.remove(event.taskId());
         }
         ClickUpClient client = clientFactory.forWorkspace(event.workspaceId());
-        if (!listIds.isEmpty()) {
-            String listId = listOfTask.get(event.taskId());
-            if (listId == null) {
-                Task task = task(client, event.taskId());
-                listId = task.list() == null ? "" : task.list().id();
-                listOfTask.put(event.taskId(), listId);
-            }
-            if (!listIds.contains(listId)) {
-                return false;
-            }
+        Task task = task(client, event.taskId());
+        if (!listIds.isEmpty() && (task.list() == null || !listIds.contains(task.list().id()))) {
+            return false;
         }
-        return excludedTags.isEmpty() || !excludedTags.excludes(task(client, event.taskId()), id -> task(client, id));
+        return excludedTags.isEmpty() || !excludedTags.excludes(task, id -> task(client, id));
     }
 
     private Task task(ClickUpClient client, String taskId) {
