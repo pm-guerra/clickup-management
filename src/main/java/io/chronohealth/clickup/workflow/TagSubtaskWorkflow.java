@@ -38,6 +38,7 @@ import tools.jackson.databind.JsonNode;
  *       removing a tag does nothing;</li>
  *   <li>tasks whose name already starts with the rule's prefix are skipped, so the generated subtask (which
  *       carries the same tag) never spawns another one;</li>
+ *   <li>a closed task gets no new subtasks, whoever tags it;</li>
  *   <li>if the parent already has a subtask carrying the rule's tag (or the target title), nothing is created,
  *       so re-adding the tag and retries don't duplicate it.</li>
  * </ul>
@@ -83,6 +84,10 @@ public class TagSubtaskWorkflow implements EventHandler {
 
         ClickUpClient client = clientFactory.forWorkspace(event.workspaceId());
         Task parent = client.getTask(event.taskId(), true);
+        if (parent.isClosed()) {
+            log.info("Task {} is closed; not creating subtasks for its new tags", parent.id());
+            return;
+        }
         Supplier<Optional<String>> parentType = memoize(() -> taskTypes.typeName(client, event.workspaceId(), parent));
         for (TagSubtaskRule rule : rules) {
             apply(client, parent, parentType, rule);

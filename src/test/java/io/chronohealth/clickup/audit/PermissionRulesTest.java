@@ -27,6 +27,7 @@ class PermissionRulesTest {
     private static final long BUG = 1001L;
     private static final long STORY = 1004L;
     private static final long FEATURE = 1005L;
+    private static final long DEFECT = 1008L;
     private static final long PEDRO = 100796657L;
     private static final long MARTIM = 106791322L;
     private static final long SEBASTIAN = 308507562L;
@@ -47,9 +48,11 @@ class PermissionRulesTest {
     @BeforeEach
     void setUp() {
         when(client.getCustomTaskTypes("ws")).thenReturn(List.of(new CustomTaskType(BUG, "Bug"),
-                new CustomTaskType(STORY, "Story"), new CustomTaskType(FEATURE, "Feature")));
+                new CustomTaskType(STORY, "Story"), new CustomTaskType(FEATURE, "Feature"),
+                new CustomTaskType(DEFECT, "Defect")));
         context = new AuditContext(client, "ws", new TaskTypeResolver(), Duration.ZERO);
         context.remember(task("bug", "Login bug", null, BUG));
+        context.remember(task("defect", "Wrong label", "feature", DEFECT));
         context.remember(task("feature", "Sign up", null, FEATURE));
         context.remember(task("mobile", "Mobile | Login bug", "bug", null, "mobile"));
         context.remember(task("legacy", "Backend", "bug", null));
@@ -68,7 +71,7 @@ class PermissionRulesTest {
 
         assertThat(statusRule.check(move("bug", LUIS, "in progress", "waiting info"), context)).singleElement()
                 .asString().contains("Luís (backend dev) moved it from 'in progress' to 'waiting info'")
-                .contains("Only testers and admins may move Bugs, Defects and Epics.");
+                .contains("Only testers and admins may move Bugs and Epics.");
     }
 
     @Test
@@ -94,7 +97,7 @@ class PermissionRulesTest {
 
         // Only the write-up move: once a Bug is planned or further along it is the testers' again.
         assertThat(statusRule.check(move("bug", NUBELSON, "in lobby", "to do"), context)).singleElement()
-                .asString().contains("Only testers and admins may move Bugs, Defects and Epics.");
+                .asString().contains("Only testers and admins may move Bugs and Epics.");
         // And it is the Product team's move, not the Tech team's.
         assertThat(statusRule.check(move("bug", LUIS, "in lobby", "pending"), context)).singleElement()
                 .asString().contains("Only the Product team, testers and admins may move a Bug between pending"
@@ -197,6 +200,33 @@ class PermissionRulesTest {
                 .contains("removed the 'mobile' tag");
     }
 
+    @Test
+    void theTechTeamMovesADefectUntilItsTested() {
+        assertThat(statusRule.check(move("defect", VIVEK, "in lobby", "to do"), context)).isEmpty();
+        assertThat(statusRule.check(move("defect", SEBASTIAN, "to do", "in progress"), context)).isEmpty();
+        assertThat(statusRule.check(move("defect", MARTIM, "in lobby", "to do"), context)).isEmpty();
+
+        // Accepting, rejecting and reopening it stay with the testers.
+        assertThat(statusRule.check(move("defect", VIVEK, "in testing", "approved"), context)).singleElement()
+                .asString().contains("Only testers and admins may accept, reject or reopen a Defect");
+        assertThat(statusRule.check(move("defect", VIVEK, "in testing", "to do"), context)).hasSize(1);
+        assertThat(statusRule.check(move("defect", VIVEK, "complete", "to do"), context)).hasSize(1);
+        assertThat(statusRule.check(move("defect", MARTIM, "in testing", "to do"), context)).isEmpty();
+
+        assertThat(statusRule.check(move("defect", STRANGER, "in lobby", "to do"), context)).singleElement()
+                .asString().contains("Only the Tech team, testers and admins may move a Defect.");
+    }
+
+    @Test
+    void theTechTeamTagsDefectsButNothingElse() {
+        assertThat(tagRule.check(tag("defect", "tag", VIVEK, "web"), context)).isEmpty();
+        assertThat(tagRule.check(tag("defect", "tag_removed", VIVEK, "web"), context)).isEmpty();
+
+        assertThat(tagRule.check(tag("feature", "tag", VIVEK, "web"), context)).hasSize(1);
+        assertThat(tagRule.check(tag("defect", "tag", MARTIM, "web"), context)).singleElement().asString()
+                .contains("Only the Planning and Tech teams and admins may add or remove stream tags on a Defect.");
+    }
+
     private static ClickUpEvent move(String taskId, long userId) {
         return move(taskId, userId, "to do", "in progress");
     }
@@ -236,7 +266,7 @@ class PermissionRulesTest {
                                 List.of("product", "tech")),
                         new AuditProperties.Person("112510284", "Luís", "dev", "backend", null, null, null),
                         new AuditProperties.Person("278564675", "Vivek", "dev", "mobile", true, null, null)),
-                List.of("Story", "Bug", "Change", "Feature", "Epic"), List.of("backend", "web", "mobile"),
+                List.of("Story", "Bug", "Change", "Feature", "Defect", "Epic"), List.of("backend", "web", "mobile"),
                 new AuditProperties.Scheduler(false),
                 new AuditProperties.Rules(
                         new AuditProperties.StreamTaskStatus(true, List.of("Story", "Bug", "Change", "Feature"), List.of("Task"),

@@ -36,6 +36,7 @@ class EnforcementGuardTest {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final long BUG = 1001L;
+    private static final long DEFECT = 1008L;
     /**
      * Backend dev, not enforced in these test properties.
      */
@@ -63,7 +64,8 @@ class EnforcementGuardTest {
                 new StreamTagChangeRule(people, kinds, permissions, properties),
                 new PriorityLockRule(people, permissions, properties), new CustomFieldValueMapper(), properties);
         when(factory.forWorkspace("ws")).thenReturn(client);
-        when(client.getCustomTaskTypes("ws")).thenReturn(List.of(new CustomTaskType(BUG, "Bug")));
+        when(client.getCustomTaskTypes("ws")).thenReturn(List.of(new CustomTaskType(BUG, "Bug"),
+                new CustomTaskType(DEFECT, "Defect")));
         when(client.getTask("mobile")).thenReturn(task("mobile", "Mobile | Login", "bug", null, "review"));
     }
 
@@ -105,6 +107,22 @@ class EnforcementGuardTest {
         when(client.getTask("bug")).thenReturn(task("bug", "Login bug", null, BUG, "to do"));
         assertThat(guard.blocks(tag("bug", "tag_removed", VIVEK, "mobile"))).isTrue();
         verify(client).addTag("bug", "mobile");
+    }
+
+    @Test
+    void theTechTeamTagsAndMovesADefect() {
+        when(client.getTask("bug")).thenReturn(task("bug", "Login bug", null, BUG, "in testing"));
+        when(client.getTask("defect")).thenReturn(task("defect", "Wrong label", "bug", DEFECT, "to do", "web"));
+
+        assertThat(guard.blocks(tag("defect", "tag", VIVEK, "web"))).isFalse();
+        assertThat(guard.blocks(move("defect", VIVEK, "in lobby", "to do"))).isFalse();
+        assertThat(guard.blocks(created("defect", VIVEK))).isFalse();
+        verify(client, never()).removeTag(anyString(), anyString());
+        verify(client, never()).updateTask(anyString(), any());
+
+        // The testers' verdict isn't theirs.
+        assertThat(guard.blocks(move("defect", VIVEK, "in testing", "to do"))).isTrue();
+        verify(client).updateTask("defect", TaskUpdate.status("in testing"));
     }
 
     @Test
@@ -150,6 +168,34 @@ class EnforcementGuardTest {
         assertThat(guard.blocks(created("planned", SEBASTIAN))).isFalse();
         // Typed subtasks (a nested Bug, a Defect) aren't limited.
         assertThat(guard.blocks(created("nested", VIVEK))).isFalse();
+        verify(client, never()).deleteTask(anyString());
+    }
+
+    @Test
+    void deletesAnySubtaskCreatedUnderAClosedTask() {
+        when(client.getTask("bug")).thenReturn(closed("bug", "1000"));
+        when(client.getTask("planned")).thenReturn(task("planned", "Web | Login", "bug", null, "to do"));
+        when(client.getTask("defect")).thenReturn(task("defect", "Crash", "bug", DEFECT, "to do"));
+
+        // Even by a planner, and typed subtasks too.
+        assertThat(guard.blocks(createdAt("planned", SEBASTIAN, "2000"))).isTrue();
+        assertThat(guard.blocks(createdAt("defect", VIVEK, "2000"))).isTrue();
+
+        verify(client).deleteTask("planned");
+        verify(client).deleteTask("defect");
+        verify(client).addCommentMentioning(eq("bug"), eq(SEBASTIAN), contains("closed tasks get no new subtasks"));
+    }
+
+    @Test
+    void aSubtaskCreatedBeforeItsParentWasClosedOrUnderAnApprovedOneStays() {
+        when(client.getTask("bug")).thenReturn(closed("bug", "3000"));
+        when(client.getTask("planned")).thenReturn(task("planned", "Web | Login", "bug", null, "to do"));
+        assertThat(guard.blocks(createdAt("planned", SEBASTIAN, "2000"))).isFalse();
+
+        when(client.getTask("bug")).thenReturn(new Task("bug", "Login", null, BUG,
+                new TaskStatus("approved", "done", null), null, new IdRef("list"), List.of(), List.of(), List.of(),
+                List.of()));
+        assertThat(guard.blocks(createdAt("planned", SEBASTIAN, "4000"))).isFalse();
         verify(client, never()).deleteTask(anyString());
     }
 
@@ -211,8 +257,17 @@ class EnforcementGuardTest {
                 t.list(), t.assignees(), t.tags(), t.customFields(), t.subtasks());
     }
 
+    private static Task closed(String id, String dateClosed) {
+        return new Task(id, "Login", null, BUG, new TaskStatus("complete", "closed", null), null, new IdRef("list"),
+                List.of(), List.of(), List.of(), List.of(), null, dateClosed);
+    }
+
     private static ClickUpEvent created(String taskId, long userId) {
-        HistoryItem item = new HistoryItem("h", "1", null, "task_creation", null, new User(userId), null, null);
+        return createdAt(taskId, userId, null);
+    }
+
+    private static ClickUpEvent createdAt(String taskId, long userId, String date) {
+        HistoryItem item = new HistoryItem("h", "1", date, "task_creation", null, new User(userId), null, null);
         return new ClickUpEvent("k", "wh", "ws", "taskCreated", taskId, List.of(item));
     }
 

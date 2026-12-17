@@ -1,5 +1,6 @@
 package io.chronohealth.clickup.audit;
 
+import io.chronohealth.clickup.audit.TaskKinds.Classification;
 import io.chronohealth.clickup.client.dto.Tag;
 import io.chronohealth.clickup.client.dto.Task;
 import io.chronohealth.clickup.webhook.ClickUpEvent;
@@ -10,7 +11,8 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Only admins may add or remove the stream tags (backend / web / mobile), on any task, including when creating it.
+ * Who may add or remove the stream tags (backend / web / mobile), including when creating a task: see
+ * {@link Permissions#canChangeStreamTags}.
  * <p>
  * A creation carries no tag changes, so its stream tags are read from the task as it is now: the ones an enforced
  * person set are already gone (see {@link EnforcementGuard}), so only those still there are reported.
@@ -62,14 +64,15 @@ public class StreamTagChangeRule implements AuditEventRule {
                 continue;
             }
             Long userId = item.user() == null ? null : item.user().id();
-            if (permissions.canChangeStreamTags(userId)) {
-                continue;
-            }
             // The changed tags are in "after"; for removals fall back to "before" if ClickUp sent them there.
             List<String> tags = changedStreamTags(item);
+            if (tags.isEmpty() || permissions.canChangeStreamTags(userId, () -> kind(event, context))) {
+                continue;
+            }
+            String whoMayTag = permissions.whoMayTag(kind(event, context));
             for (String tag : tags) {
                 findings.add(people.describe(userId) + (added ? " added" : " removed") + " the '" + tag
-                        + "' tag. " + permissions.whoMayTag()
+                        + "' tag. " + whoMayTag
                         + (people.isEnforced(userId) ? " Undone automatically." : ""));
             }
         }
@@ -78,7 +81,7 @@ public class StreamTagChangeRule implements AuditEventRule {
 
     private List<String> checkCreation(ClickUpEvent event, HistoryItem item, AuditContext context) {
         Long userId = item.user() == null ? null : item.user().id();
-        if (permissions.canChangeStreamTags(userId)) {
+        if (permissions.canChangeStreamTags(userId, () -> kind(event, context))) {
             return List.of();
         }
         Task task = context.task(event.taskId());
@@ -89,8 +92,12 @@ public class StreamTagChangeRule implements AuditEventRule {
                 .map(Tag::name)
                 .filter(kinds::isStreamTag)
                 .map(t -> people.describe(userId) + " created it with the '" + t.trim().toLowerCase(java.util.Locale.ROOT)
-                        + "' tag. " + permissions.whoMayTag())
+                        + "' tag. " + permissions.whoMayTag(kinds.classify(task, context)))
                 .toList();
+    }
+
+    private Classification kind(ClickUpEvent event, AuditContext context) {
+        return kinds.classify(context.task(event.taskId()), context);
     }
 
     /**

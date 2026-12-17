@@ -94,6 +94,17 @@ class TagSubtaskWorkflowTest {
     }
 
     @Test
+    void aClosedTaskGetsNoNewSubtasks() {
+        Task t = task("p-closed", "Crash", null, List.of());
+        when(client.getTask("p-closed", true)).thenReturn(new Task(t.id(), t.name(), null, BUG,
+                new TaskStatus("complete", "closed", null), null, t.list(), List.of(), t.tags(), List.of(), List.of()));
+
+        workflow.handle(tagAdded("p-closed", "backend"));
+
+        verify(client, never()).createSubtask(any(Task.class), any());
+    }
+
+    @Test
     void bugSubtasksStartInToDoAsBefore() {
         Task t = task("p-bug", "Crash", null, List.of());
         Task parent = new Task(t.id(), t.name(), null, BUG, new TaskStatus("in lobby", null, null), null, t.list(),

@@ -33,6 +33,8 @@ import org.springframework.stereotype.Component;
  * A priority or Product Priority change on a task where work has started (see {@link PriorityLockRule}) is put
  * back to its previous value, so it isn't pushed down to the subtasks either.
  * <p>
+ * A subtask created under a closed task is deleted, whatever its type: closed work gets no new subtasks.
+ * <p>
  * The hourly report still lists the attempt. The undo is done by the app's own (admin) user, so it never triggers
  * itself.
  */
@@ -123,15 +125,14 @@ public class EnforcementGuard implements EventGuard {
 
     private boolean undoTagChange(ClickUpClient client, ClickUpEvent event, HistoryItem item) {
         Long userId = item.user().id();
-        if (permissions.canChangeStreamTags(userId)) {
-            return false;
-        }
         List<String> tags = tagRule.changedStreamTags(item);
-        if (tags.isEmpty()) {
+        AuditContext context = new AuditContext(client, event.workspaceId(), taskTypes, Duration.ZERO);
+        if (tags.isEmpty() || permissions.canChangeStreamTags(userId,
+                () -> kinds.classify(context.task(event.taskId()), context))) {
             return false;
         }
         boolean added = StreamTagChangeRule.ADDED.equals(item.field());
-        Task task = client.getTask(event.taskId());
+        Task task = context.task(event.taskId());
         java.util.Set<String> current = task.tags() == null ? java.util.Set.of() : task.tags().stream()
                 .map(t -> t.name().toLowerCase(java.util.Locale.ROOT)).collect(java.util.stream.Collectors.toSet());
         // Only undo what's still in effect (someone may have fixed it already).
@@ -147,7 +148,8 @@ public class EnforcementGuard implements EventGuard {
             }
         }
         comment(client, event.taskId(), userId, "you " + (added ? "added" : "removed") + " the "
-                + String.join(", ", tags) + " tag, but " + lowerFirst(permissions.whoMayTag()) + " I "
+                + String.join(", ", tags) + " tag, but "
+                + lowerFirst(permissions.whoMayTag(kinds.classify(task, context))) + " I "
                 + (added ? "removed it again" : "put it back") + ".");
         log.info("Undid stream tag change on task {} by user {} ({} {})", event.taskId(), userId,
                 added ? "added" : "removed", tags);
@@ -168,23 +170,41 @@ public class EnforcementGuard implements EventGuard {
         }
         Task parent = context.task(task.parent());
         String type = context.typeName(task).map(t -> t.trim().toLowerCase(java.util.Locale.ROOT)).orElse("");
-        if (permissions.canCreateSubtask(userId, kinds.classify(parent, context), type)) {
+        boolean closed = wasClosed(parent, creation);
+        if (!closed && permissions.canCreateSubtask(userId, kinds.classify(parent, context), type)) {
             return false;
         }
+        String why = closed ? permissions.whyNoSubtaskOnceClosed() : permissions.whoMayCreateSubtask();
         client.deleteTask(task.id());
         comment(client, parent.id(), userId, "you created a subtask under this task, but "
-                + lowerFirst(permissions.whoMayCreateSubtask()) + " I deleted it (it's in ClickUp's trash if it's"
+                + lowerFirst(why) + " I deleted it (it's in ClickUp's trash if it's"
                 + " needed).");
         log.info("Deleted subtask {} of {} created by user {}", task.id(), parent.id(), userId);
         return true;
     }
 
+    /**
+     * Whether the parent was already closed when the subtask was created. Events are handled up to a minute late (more
+     * on a retry), so a parent closed in between doesn't count.
+     */
+    private static boolean wasClosed(Task parent, HistoryItem creation) {
+        if (!parent.isClosed()) {
+            return false;
+        }
+        if (parent.dateClosed() == null || creation.date() == null) {
+            return true;
+        }
+        return Long.parseLong(parent.dateClosed()) <= Long.parseLong(creation.date());
+    }
+
     private void removeTagsSetOnCreation(ClickUpClient client, ClickUpEvent event, HistoryItem creation) {
         Long userId = creation.user().id();
-        if (permissions.canChangeStreamTags(userId)) {
+        AuditContext context = new AuditContext(client, event.workspaceId(), taskTypes, Duration.ZERO);
+        if (permissions.canChangeStreamTags(userId,
+                () -> kinds.classify(context.task(event.taskId()), context))) {
             return;
         }
-        Task task = client.getTask(event.taskId());
+        Task task = context.task(event.taskId());
         List<String> tags = task.tags() == null ? List.of() : task.tags().stream()
                 .map(Tag::name)
                 .filter(kinds::isStreamTag)
@@ -196,7 +216,7 @@ public class EnforcementGuard implements EventGuard {
         }
         tags.forEach(tag -> client.removeTag(event.taskId(), tag));
         comment(client, event.taskId(), userId, "you created this with the " + String.join(", ", tags) + " tag, but "
-                + lowerFirst(permissions.whoMayTag()) + " I removed it.");
+                + lowerFirst(permissions.whoMayTag(kinds.classify(task, context))) + " I removed it.");
         log.info("Removed stream tags set on creation of task {} by user {} ({})", event.taskId(), userId, tags);
     }
 
